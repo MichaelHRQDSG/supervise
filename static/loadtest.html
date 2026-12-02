@@ -1,0 +1,317 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>压测控制台 · Mini Program Supervisor</title>
+    <link rel="stylesheet" href="/static/style.css?v=20261126-session-sweep" />
+  </head>
+  <body>
+    <header class="topbar">
+      <div>
+        <h1>压测控制台 <span class="badge warn">仅 Test</span></h1>
+        <p class="subtitle">本机只观察 CPU、内存和流畅度。发压在自己的电脑上跑，流量走 test 企业站的真实会话。</p>
+      </div>
+      <div class="topbar-actions">
+        <a class="btn-link" href="/">← 返回监控首页</a>
+        <label class="token-field">
+          <span>访问令牌</span>
+          <input id="tokenInput" type="password" placeholder="SUPERVISOR_TOKEN" autocomplete="off" />
+        </label>
+        <button id="saveTokenBtn" type="button">保存</button>
+        <span id="lastUpdated" class="muted">尚未刷新</span>
+      </div>
+    </header>
+
+    <main id="errorBanner" class="error-banner hidden"></main>
+
+    <main class="grid">
+      <section class="card span-12">
+        <div class="section-head">
+          <h2>实时负载（约 1 秒刷新）</h2>
+          <div class="section-actions">
+            <span id="guardHint" class="muted section-hint" style="margin:0"></span>
+          </div>
+        </div>
+        <div id="liveSummary" class="metrics-grid"></div>
+        <div id="fluencyPanel" class="fluency-panel"></div>
+        <div class="charts-grid loadtest-charts">
+          <div class="chart-panel chart-panel-wide">
+            <h3>CPU / 内存 <span class="chart-legend-hint">黄线预警 · 红线危急/熔断</span></h3>
+            <canvas id="chartCpuMem" width="720" height="220"></canvas>
+          </div>
+          <div class="chart-panel chart-panel-wide">
+            <h3>系统负载 load1 <span class="chart-legend-hint">相对 CPU 核数</span></h3>
+            <canvas id="chartLoadAvg" width="720" height="220"></canvas>
+          </div>
+          <div class="chart-panel chart-panel-wide">
+            <h3>网络吞吐（B/s）</h3>
+            <canvas id="chartNet" width="720" height="220"></canvas>
+          </div>
+          <div class="chart-panel chart-panel-wide">
+            <h3>Swap / 缺页 / 流畅度风险 <span class="chart-legend-hint">衡量 Swap 是否拖慢访问</span></h3>
+            <canvas id="chartSwap" width="720" height="220"></canvas>
+          </div>
+          <div class="chart-panel chart-panel-wide">
+            <h3>当前会话延迟 <span class="chart-legend-hint">横轴=这次运行的时间 · 黄线 500ms</span></h3>
+            <canvas id="chartSessionLatency" width="720" height="220"></canvas>
+          </div>
+          <div class="chart-panel chart-panel-wide">
+            <h3>当前会话请求 <span class="chart-legend-hint">每 2 秒一格 · 来自你电脑上的 session-load</span></h3>
+            <canvas id="chartSessionRate" width="720" height="220"></canvas>
+          </div>
+        </div>
+      </section>
+
+      <section class="card span-12">
+        <h2>本次结果</h2>
+        <div id="runSummary" class="metrics-grid"></div>
+        <p id="stopReason" class="section-hint"></p>
+        <div id="latestReportBox" class="report-box"></div>
+        <div class="table-wrap" style="margin-top: 10px">
+          <table>
+            <thead>
+              <tr>
+                <th>状态</th>
+                <th>次数</th>
+              </tr>
+            </thead>
+            <tbody id="statusCountsBody"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="card span-12">
+        <h2>准备压测账号</h2>
+        <p class="section-hint">只在 test 库建压测专用企业和人员。建号不发请求，也不动生产库。先在这里准备账号，再往下配置同时会话。</p>
+        <div class="form-grid">
+          <label>
+            <span>账号数（上限 1000。从 ltuser001 连续建号，填计划测到的最高同时会话数。已有账号会保留并补齐）</span>
+            <input id="provisionAccountsInput" type="number" min="1" max="1000" value="150" />
+          </label>
+        </div>
+        <div class="btn-row" style="margin-top: 12px">
+          <button id="provisionBtn" type="button" class="btn-ok">准备账号</button>
+        </div>
+        <p id="provisionResult" class="section-hint"></p>
+        <div class="form-grid" style="margin-top: 8px">
+          <label>
+            <span>待清理的 runId（仍有进度或未删除答卷的运行，默认最近一条。有多条时在这里选择）</span>
+            <select id="cleanupRunSelect">
+              <option value="">正在读取待清理的运行…</option>
+            </select>
+          </label>
+        </div>
+        <div class="btn-row" style="margin-top: 12px">
+          <button id="cleanupBtn" type="button" class="btn-muted">清理该次答卷</button>
+        </div>
+        <p class="section-hint">会软删除所选 runId 的答卷，并清掉这个压测企业的进度行。人员账号保留，下一档可以接着用。</p>
+      </section>
+
+      <section class="card span-12">
+        <h2>连接本机 session-load</h2>
+        <p class="section-hint">先在你的电脑上执行 <code>python3 session_load.py --serve</code>。然后在这里填人数并点开始，或填阶梯点「开始扫档」。请求从你的电脑发到 test 企业站，这台服务器只画 CPU、内存和流畅度。</p>
+        <p class="section-hint"><strong>测试目的：</strong>看业务还在正常服务时，有多少人能同时一题一题往下填。每个会话是一名正在填表的人：打开企业站、登录一次、每 2 到 4 秒保存一道题。一张量表全部保存完才交卷。同时会话数就是这一刻正在填的人数，不是企业总人数。</p>
+        <p class="section-hint">某一档先出现保存进度 P95 超过 500 毫秒、失败变多，或主机触发与控制台相同的熔断（CPU≥90%、内存≥90%、MemAvailable&lt;2GB、majfault/PSI/负载），上一档的同时会话数就是当前能承受的同时填写人数。</p>
+        <p id="localStatusHint" class="section-hint">正在连接 127.0.0.1:8765 …</p>
+        <div class="form-grid">
+          <label>
+            <span>本机地址（你电脑上正在跑的 session-load，只接受本机地址）</span>
+            <input id="localUrlInput" type="text" value="http://127.0.0.1:8765" />
+          </label>
+          <label>
+            <span>同时会话（这一刻有多少人在填，上限 1000。要测的是同时填写的人数，不是企业总人数）</span>
+            <input id="sessionCountInput" type="number" min="1" max="1000" value="50" />
+          </label>
+          <label>
+            <span>账号数（准备成功后由服务器填入，只读。等于已建好的人数，同时会话不能超过它）</span>
+            <input id="sessionAccountsInput" type="text" readonly value="" placeholder="请先准备账号" />
+          </label>
+          <label>
+            <span>每人整场秒数（一名员工从打开企业站到本轮结束的总秒数，不是每题用时。0 表示做完全部已授权量表。要交上第一张，按第一张题数 × 4 再加约 15 秒）</span>
+            <input id="sessionDurationInput" type="number" min="0" max="3600" value="180" />
+          </label>
+          <label>
+            <span>扫档阶梯（逗号分隔同时会话数，点「开始扫档」时用）</span>
+            <input id="sessionSweepLevelsInput" type="text" value="20,30,40,50" />
+          </label>
+          <label>
+            <span>扫档档间冷却（秒）</span>
+            <input id="sessionSweepSettleInput" type="number" min="0" max="600" value="15" />
+          </label>
+        </div>
+        <div id="scaleCatalogHint" class="section-hint">保存访问令牌后，这里显示当前用来测试的量表和题数，用来填写每人整场秒数。</div>
+        <p id="limitsHint" class="muted section-hint">正在读取发压状态…</p>
+        <div class="btn-row" style="margin-top: 12px">
+          <button id="sessionStartBtn" type="button" class="btn-ok">开始</button>
+          <button id="sessionSweepStartBtn" type="button" class="btn-ok">开始扫档</button>
+          <button id="sessionStopBtn" type="button" class="btn-danger" disabled>停止</button>
+        </div>
+        <div id="targetList" class="target-list" hidden></div>
+        <div class="preset-row" id="presetRow" hidden>
+          <button type="button" class="btn-muted" data-preset="corp">定制化高频</button>
+          <button type="button" class="btn-muted" data-preset="light">闲时</button>
+          <button type="button" class="btn-muted" data-preset="medium">高峰</button>
+          <button type="button" class="btn-muted" data-preset="heavy">测评峰值</button>
+        </div>
+        <div id="onboxForm" hidden>
+          <div class="form-grid">
+            <label>
+              <span>并发用户（workers）</span>
+              <input id="workersInput" type="number" min="1" max="80" value="20" />
+            </label>
+            <label>
+              <span>目标 RPS</span>
+              <input id="rpsInput" type="number" min="1" max="120" value="25" />
+            </label>
+            <label>
+              <span>时长（秒）</span>
+              <input id="durationInput" type="number" min="5" max="600" value="120" />
+            </label>
+          </div>
+          <div class="btn-row" style="margin-top: 12px">
+            <button id="startBtn" type="button" class="btn-ok" disabled>本机发压已关闭</button>
+            <button id="stopBtn" type="button" class="btn-danger" disabled>停止</button>
+          </div>
+        </div>
+      </section>
+
+      <details class="card span-12" open>
+        <summary style="cursor:pointer;font-weight:600;margin-bottom:8px">扫档折线（本机 session-load 上传 + 历史）</summary>
+        <div class="section-head">
+          <h2>扫档成功率 / 延迟</h2>
+          <div class="section-actions">
+            <button id="refreshSweepBtn" type="button" class="btn-muted">刷新扫档</button>
+          </div>
+        </div>
+        <p class="section-hint">
+          本机 session-load 用 <code>--sweep</code> 或上方「开始扫档」跑完后，会把兼容 JSON 上传到这里。点「加载折线」即可复用下面两张图（熔断前连线，熔断档打叉）。服务器上的旧版 on-box 扫档仍可对照。
+        </p>
+        <div class="form-grid sweep-form">
+          <label>
+            <span>并发阶梯（逗号分隔）</span>
+            <input id="sweepLevelsInput" type="text" value="20,30,40,50" />
+          </label>
+          <label>
+            <span>每档时长（秒）</span>
+            <input id="sweepDurationInput" type="number" min="5" max="600" value="30" />
+          </label>
+          <label>
+            <span>RPS 系数（×人数）</span>
+            <input id="sweepRpsFactorInput" type="number" min="0.5" max="3" step="0.05" value="1.25" />
+          </label>
+          <label>
+            <span>Backend workers 标注</span>
+            <input id="sweepBackendWorkersInput" type="number" min="1" max="32" placeholder="如 4" />
+          </label>
+        </div>
+        <div class="btn-row" style="margin-top: 12px">
+          <button id="startSweepBtn" type="button" class="btn-ok" disabled>本机扫档已关闭</button>
+          <button id="stopSweepBtn" type="button" class="btn-danger" disabled>停止扫档</button>
+          <span id="sweepStatusHint" class="muted section-hint" style="margin:0"></span>
+        </div>
+        <div id="sweepSummary" class="metrics-grid" style="margin-top: 12px"></div>
+        <div class="table-wrap" style="margin-top: 10px">
+          <table>
+            <thead>
+              <tr>
+                <th>人数</th>
+                <th>成功率</th>
+                <th>平均 ms</th>
+                <th>P95 ms</th>
+                <th>停止原因</th>
+              </tr>
+            </thead>
+            <tbody id="sweepStepsBody"></tbody>
+          </table>
+        </div>
+        <div class="form-grid sweep-form" style="margin-top: 12px">
+          <label>
+            <span>折线展示的测试项</span>
+            <select id="sweepSeriesFilter">
+              <option value="overall">整体</option>
+            </select>
+          </label>
+        </div>
+        <div class="charts-grid loadtest-charts" style="margin-top: 8px">
+          <div class="chart-panel chart-panel-wide">
+            <h3>成功率 % · 横轴=并发人数</h3>
+            <canvas id="chartSweepSuccess" width="720" height="280"></canvas>
+            <div id="sweepSuccessLegend" class="sweep-chart-legend"></div>
+          </div>
+          <div class="chart-panel chart-panel-wide">
+            <h3>响应延迟 ms · 横轴=并发人数 <span class="chart-legend-hint">实线=平均 · 虚线=P95</span></h3>
+            <canvas id="chartSweepLatency" width="720" height="280"></canvas>
+            <div id="sweepLatencyLegend" class="sweep-chart-legend"></div>
+          </div>
+        </div>
+        <div class="table-wrap table-wrap-mid" style="margin-top: 10px">
+          <table>
+            <thead>
+              <tr>
+                <th>历史扫档</th>
+                <th>标注</th>
+                <th>来源</th>
+                <th>档位</th>
+                <th>状态</th>
+                <th>操作</th>
+              </tr>
+            </thead>
+            <tbody id="sweepHistoryBody"></tbody>
+          </table>
+        </div>
+      </details>
+
+      <section class="card span-12">
+        <div class="section-head">
+          <h2>压测报告</h2>
+          <div class="section-actions">
+            <button id="refreshReportsBtn" type="button" class="btn-muted">刷新列表</button>
+          </div>
+        </div>
+        <p class="section-hint">每次结束后自动生成两份 Markdown：<strong>详细版</strong>（技术指标）与<strong>简要版</strong>（人话说明业务影响）。均可预览与下载。</p>
+        <div class="report-layout">
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>报告</th>
+                  <th>结论</th>
+                  <th>操作</th>
+                </tr>
+              </thead>
+              <tbody id="reportsBody"></tbody>
+            </table>
+          </div>
+          <div class="report-preview-wrap">
+            <div class="report-toolbar">
+              <div class="report-tabs" role="tablist">
+                <button id="reportTabBrief" type="button" class="btn-muted report-tab" data-report-kind="brief">简要 · 业务影响</button>
+                <button id="reportTabDetail" type="button" class="btn-muted report-tab" data-report-kind="detail">详细版</button>
+              </div>
+              <div class="report-downloads">
+                <button id="downloadBriefBtn" type="button" class="btn-muted" disabled>下载简要版</button>
+                <button id="downloadDetailBtn" type="button" class="btn-muted" disabled>下载详细版</button>
+              </div>
+            </div>
+            <pre id="reportPreview" class="report-preview">选择左侧报告以预览。</pre>
+          </div>
+        </div>
+      </section>
+
+      <section class="card span-12">
+        <h2>安全与读数说明</h2>
+        <ul class="safe-list">
+          <li>点「开始 / 开始扫档」只会通知你电脑上的 session-load。流量打向 <strong>test.corp.eap.ji-psy.com</strong>，打不到生产企业站和小程序。服务器不发这些请求。</li>
+          <li>上面的延迟和每秒请求来自当前这一次会话。CPU、内存、流畅度来自这台服务器。扫档折线在下方，可加载本机上传的阶梯结果。</li>
+          <li>业务停手：电脑上进度保存 P95 超过 500 毫秒，或失败率≥5%。主机熔断与本页一致，见下一条。</li>
+          <li>同机生产保护熔断：CPU≥90%、内存≥90%、MemAvailable&lt;2GB、majfault≥180/s（且相对基线增量≥70）、PSI≥25%、或 load1≥核数×2.0。开跑前会采一次基线。</li>
+          <li>扫档折线只连<strong>熔断前</strong>各档；若某档被主机熔断，该点用叉标记并标注熔断用时，其后档位不连入曲线。</li>
+          <li>报告使用整场峰值 + 近 5 秒窗口 RPS + P95/P99；Swap 风险看 majfault/PSI <strong>增量</strong>，避免静态高 Swap 误报。</li>
+        </ul>
+      </section>
+    </main>
+
+    <script src="/static/loadtest.js?v=20261126-session-sweep"></script>
+  </body>
+</html>

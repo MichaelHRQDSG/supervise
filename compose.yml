@@ -1,0 +1,62 @@
+name: mini-supervisor
+
+services:
+  supervisor:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: mini-supervisor:latest
+    container_name: mini-supervisor-1
+    restart: unless-stopped
+    env_file:
+      - supervisor.env
+    ports:
+      - "127.0.0.1:${SUPERVISOR_PORT:-25000}:8080"
+    # Host systemd control for 主机托管服务（nsenter + systemctl）
+    pid: "host"
+    privileged: true
+    volumes:
+      - /:/host:ro,rslave
+      - /var/run/docker.sock:/var/run/docker.sock
+      - /data/mini_program:/mini_program:ro
+      # Load-test Markdown reports (writable)
+      - /data/mini_program/logs/supervisor/loadtest-reports:/data/loadtest-reports
+      # Dedicated RW mount so loadtest can upsert the test-only corp enterprise
+      - /data/mini_program/shared/test/assessment-data:/data/loadtest-assessment-data
+    environment:
+      LOADTEST_ASSESSMENT_DATA_DIR: /data/loadtest-assessment-data
+      LOADTEST_REPORT_DIR: /data/loadtest-reports
+      LOADTEST_MEM_AVAILABLE_STOP_BYTES: "2147483648"
+      LOADTEST_CPU_STOP_PCT: "90"
+      LOADTEST_LOAD_STOP_FACTOR: "2.0"
+      LOADTEST_MAJFAULT_STOP_PER_SEC: "180"
+      LOADTEST_MAJFAULT_STOP_DELTA: "70"
+      # 本机只观察。发压在 session-load，不要在这台机器上打开。
+      LOADTEST_GENERATOR: "0"
+      LOADTEST_CORP_ACCOUNTS: "150"
+      # 约 100 道选择题、5 张已发布量表：40+25+14+18+5。
+      LOADTEST_CORP_ASSESSMENT_IDS: "cbf-pi-b,pid-5-bf,ssrs,bsi-18,swls"
+    networks:
+      - supervisor
+      - production_db
+      - test_db
+      - dev_db
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/api/health')"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+networks:
+  supervisor:
+    name: mini-supervisor_app
+  production_db:
+    external: true
+    name: mini-production_app
+  test_db:
+    external: true
+    name: mini-test_app
+  dev_db:
+    external: true
+    name: mini-dev_app

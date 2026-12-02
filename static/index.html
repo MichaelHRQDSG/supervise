@@ -1,0 +1,381 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Mini Program Supervisor</title>
+    <link rel="stylesheet" href="/static/style.css?v=20261130-login-chart2" />
+  </head>
+  <body>
+    <header class="topbar">
+      <div>
+        <h1>Mini Program 主机监控</h1>
+        <p class="subtitle">磁盘 · 内存 · Docker · 网络安全 · 登录模式 · 业务数据/图片 · 生产库表（只读）</p>
+      </div>
+      <div class="topbar-actions">
+        <a class="btn-link" href="/loadtest">压测控制台</a>
+        <label class="token-field">
+          <span>访问令牌</span>
+          <input id="tokenInput" type="password" placeholder="SUPERVISOR_TOKEN" autocomplete="off" />
+        </label>
+        <button id="saveTokenBtn" type="button">保存并刷新</button>
+        <span id="lastUpdated" class="muted">尚未刷新</span>
+      </div>
+    </header>
+
+    <main id="errorBanner" class="error-banner hidden"></main>
+
+    <main class="grid">
+      <section class="card span-4">
+        <h2>系统资源</h2>
+        <div id="systemMetrics" class="metrics-grid"></div>
+      </section>
+
+      <section class="card span-4">
+        <h2>Docker 概览</h2>
+        <div id="dockerSummary" class="metrics-grid"></div>
+      </section>
+
+      <section class="card span-4">
+        <h2>环境 SHA（env 文件）</h2>
+        <div id="envVersions"></div>
+      </section>
+
+      <section class="card span-12">
+        <details class="fold" open>
+          <summary>
+            <h2>业务数据与图片总览</h2>
+            <span class="fold-hint muted">点击展开/收起</span>
+          </summary>
+          <div id="businessSummary" class="metrics-grid"></div>
+          <div class="charts-grid">
+            <div class="chart-panel">
+              <h3>各环境上传体积（饼图）</h3>
+              <canvas id="chartUploadsPie" width="320" height="240"></canvas>
+              <div id="chartUploadsLegend" class="chart-legend"></div>
+            </div>
+            <div class="chart-panel">
+              <h3>上传文件类型（饼图）</h3>
+              <canvas id="chartFileTypesPie" width="320" height="240"></canvas>
+              <div id="chartFileTypesLegend" class="chart-legend"></div>
+            </div>
+            <div class="chart-panel">
+              <h3>业务表行数 · 按分类（饼图）</h3>
+              <canvas id="chartBusinessPie" width="320" height="240"></canvas>
+              <div id="chartBusinessLegend" class="chart-legend"></div>
+            </div>
+            <div class="chart-panel">
+              <h3>各环境业务量（柱状图）</h3>
+              <canvas id="chartBusinessBar" width="360" height="240"></canvas>
+            </div>
+          </div>
+          <div class="table-wrap" style="margin-top: 14px">
+            <table>
+              <thead>
+                <tr>
+                  <th>环境</th>
+                  <th>上传文件</th>
+                  <th>图片数</th>
+                  <th>上传体积</th>
+                  <th>量表数据</th>
+                  <th>量表资源</th>
+                  <th>业务行数合计</th>
+                </tr>
+              </thead>
+              <tbody id="businessBody"></tbody>
+            </table>
+          </div>
+        </details>
+      </section>
+
+      <section class="card span-12">
+        <details class="fold" open>
+          <summary>
+            <h2>各环境支付 / 登录模式（小程序 · EAP · 后台密钥）</h2>
+            <span class="fold-hint muted">点击展开/收起</span>
+          </summary>
+          <div id="envModes" class="modes-grid"></div>
+        </details>
+      </section>
+
+      <section class="card span-12">
+        <details class="fold" open>
+          <summary>
+            <h2>最近登录（北京时间 · 最近 <span id="loginLimit">30</span> 条）</h2>
+            <span class="fold-hint muted">明细 + 5 分钟登录量折线 · 点击展开/收起</span>
+          </summary>
+          <div id="loginMeta" class="db-meta muted"></div>
+          <div id="loginSeriesSummary" class="metrics-grid"></div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>时间（北京）</th>
+                  <th>环境</th>
+                  <th>谁</th>
+                  <th>系统</th>
+                  <th>登录方式</th>
+                  <th>角色</th>
+                </tr>
+              </thead>
+              <tbody id="loginsBody"></tbody>
+            </table>
+          </div>
+          <div class="charts-grid login-series-charts" style="margin-top: 14px">
+            <div class="chart-panel chart-panel-wide">
+              <h3>
+                登录数量（每 5 分钟）
+                <span class="chart-legend-hint">近 24 小时 · 悬停看分环境明细 · 北京时间</span>
+              </h3>
+              <canvas id="chartLoginSeries" width="960" height="320"></canvas>
+              <div id="chartLoginSeriesLegend" class="chart-legend login-series-legend"></div>
+            </div>
+          </div>
+        </details>
+      </section>
+
+      <section class="card span-12">
+        <details class="fold" open>
+          <summary>
+            <h2>网络安全管理</h2>
+            <span class="fold-hint muted">SSH 登录 · 密钥 · 注入检测（只读）</span>
+          </summary>
+          <div id="securitySummary" class="metrics-grid"></div>
+          <p id="securityMeta" class="db-meta muted"></p>
+
+          <h3 class="security-subhead">风险发现</h3>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>级别</th>
+                  <th>类别</th>
+                  <th>标题</th>
+                  <th>详情</th>
+                  <th>路径</th>
+                </tr>
+              </thead>
+              <tbody id="securityFindingsBody"></tbody>
+            </table>
+          </div>
+
+          <div class="security-split">
+            <div>
+              <h3 class="security-subhead">SSH 成功登录（auth.log）</h3>
+              <div class="table-wrap table-wrap-mid">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>时间（北京）</th>
+                      <th>用户</th>
+                      <th>来源 IP</th>
+                      <th>方式</th>
+                    </tr>
+                  </thead>
+                  <tbody id="sshAcceptedBody"></tbody>
+                </table>
+              </div>
+            </div>
+            <div>
+              <h3 class="security-subhead">SSH 失败 / 暴力尝试</h3>
+              <div id="sshFailIps" class="chip-row"></div>
+              <div class="table-wrap table-wrap-mid">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>时间（北京）</th>
+                      <th>用户</th>
+                      <th>来源 IP</th>
+                      <th>方式</th>
+                    </tr>
+                  </thead>
+                  <tbody id="sshFailedBody"></tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+
+          <h3 class="security-subhead">SSH 公钥 / 私钥状态</h3>
+          <div id="sshdSettings" class="chip-row"></div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>用户</th>
+                  <th>.ssh</th>
+                  <th>authorized_keys</th>
+                  <th>私钥</th>
+                  <th>公钥 / 其他</th>
+                </tr>
+              </thead>
+              <tbody id="sshKeysBody"></tbody>
+            </table>
+          </div>
+
+          <div class="security-split">
+            <div>
+              <h3 class="security-subhead">监听端口</h3>
+              <div class="table-wrap table-wrap-mid">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>端口</th>
+                      <th>绑定</th>
+                      <th>是否已知</th>
+                    </tr>
+                  </thead>
+                  <tbody id="listenPortsBody"></tbody>
+                </table>
+              </div>
+            </div>
+            <div>
+              <h3 class="security-subhead">Docker 安全面</h3>
+              <div class="table-wrap table-wrap-mid">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>容器</th>
+                      <th>特权</th>
+                      <th>命名空间</th>
+                      <th>风险挂载</th>
+                    </tr>
+                  </thead>
+                  <tbody id="dockerSecurityBody"></tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </details>
+      </section>
+
+      <section class="card span-12">
+        <h2>主机托管服务（非 Docker）</h2>
+        <p class="section-hint">
+          local / dev / test 的 corp 站点可启停重启；corp 生产（prod）仅展示，无操作按钮。
+        </p>
+        <div id="hostServicesSummary" class="metrics-grid"></div>
+        <div class="table-wrap" style="margin-top: 12px">
+          <table>
+            <thead>
+              <tr>
+                <th>服务</th>
+                <th>端口</th>
+                <th>健康</th>
+                <th>内存</th>
+                <th>进程</th>
+                <th>后端代称</th>
+                <th>关键配置</th>
+                <th>公网</th>
+                <th>操作</th>
+              </tr>
+            </thead>
+            <tbody id="hostServicesBody"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="card span-12">
+        <h2>运行中的 Mini 栈（镜像 SHA）</h2>
+        <p class="section-hint">
+          dev / test 的 backend、admin、eap 可启停重启；production 仅展示，无操作按钮。
+        </p>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>项目</th>
+                <th>容器</th>
+                <th>镜像</th>
+                <th>SHA</th>
+                <th>内存</th>
+                <th>状态</th>
+                <th>操作</th>
+              </tr>
+            </thead>
+            <tbody id="miniStacksBody"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="card span-12">
+        <h2>全部容器</h2>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>名称</th>
+                <th>项目</th>
+                <th>镜像</th>
+                <th>SHA</th>
+                <th>内存</th>
+                <th>状态</th>
+              </tr>
+            </thead>
+            <tbody id="containersBody"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="card span-12">
+        <div class="section-head">
+          <h2>本地镜像（<span id="imageCount">0</span> 个，使用中 <span id="imagesInUse">0</span>，可清长期未用 <span id="staleCandidateCount">0</span>）</h2>
+          <div class="section-actions">
+            <button type="button" id="pruneStaleImagesBtn" class="btn-danger">一键删除长期未用镜像</button>
+          </div>
+        </div>
+        <p class="muted section-hint">
+          仅可删除<strong>非运行中</strong>镜像；运行中镜像受保护。一键清理会按每个 mini 仓库保留「当前使用中 SHA + 更旧 2 代」，删除更早且未使用的 SHA 镜像。
+        </p>
+        <div class="table-wrap table-wrap-tall">
+          <table>
+            <thead>
+              <tr>
+                <th>仓库</th>
+                <th>标签 / SHA</th>
+                <th>Commit</th>
+                <th>大小</th>
+                <th>使用中</th>
+                <th>运行中</th>
+                <th>操作</th>
+              </tr>
+            </thead>
+            <tbody id="imagesBody"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="card span-12">
+        <h2>生产数据库表（只读 · <span id="dbName">—</span>）</h2>
+        <div id="dbMeta" class="db-meta muted"></div>
+        <div class="table-wrap table-wrap-tall">
+          <table>
+            <thead>
+              <tr>
+                <th>Schema</th>
+                <th>表名</th>
+                <th>行数（约）</th>
+                <th>占用 (KB)</th>
+              </tr>
+            </thead>
+            <tbody id="tablesBody"></tbody>
+          </table>
+        </div>
+      </section>
+    </main>
+
+    <div id="confirmModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="confirmTitle">
+      <div class="modal-backdrop" data-modal-close="1"></div>
+      <div class="modal-card">
+        <h3 id="confirmTitle">确认删除</h3>
+        <p id="confirmMessage" class="muted"></p>
+        <pre id="confirmDetail" class="confirm-detail mono hidden"></pre>
+        <div class="modal-actions">
+          <button type="button" id="confirmCancelBtn" class="btn-muted">取消</button>
+          <button type="button" id="confirmOkBtn" class="btn-danger">确认删除</button>
+        </div>
+      </div>
+    </div>
+
+    <script src="/static/app.js?v=20261130-login-chart2"></script>
+  </body>
+</html>
